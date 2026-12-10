@@ -1,6 +1,8 @@
-// Loaded after html-doc.js — inherits its getNextPageUrl (chapter IDs on
-// dichtienghoa are sequential, so the generic last-segment increment works).
-// Matched by domain regardless of TLD (.net, .app, …) — the site rotates TLDs.
+// Loaded after html-doc.js, then overrides getNextPageUrl below (the chapter id
+// in the URL is a global sequential id, not a per-novel one, so the generic
+// last-segment increment jumps to another novel — see that override).
+// Matched by domain regardless of TLD (.net, .app, …) — the site rotates TLDs —
+// and additionally by DOM fingerprint in content.js for brand-new domains.
 //
 // dichtienghoa wraps EVERY word in its own <i> tag (word-by-word Hán–Việt
 // lookup). The generic parser drops to its low threshold and treats each <i> as
@@ -13,23 +15,26 @@ readAloudDoc.getCurrentIndex = function() {
   return 0
 }
 
-// The inherited generic getNextPageUrl (html-doc.js) applies heuristics across
-// the WHOLE URL: a greedy /(chuong|chapter|c)[-_]?\d+/ match and broad "next"
-// selectors. On dichtienghoa those jump to UNRELATED novels — the bare `c\d+`
-// branch can increment a digit buried in the novel's slug, and sidebar
-// "đề cử" / slider links get mistaken for the next-chapter link.
+// The chapter URL is /truyen/<novelId>/<chapterId>, where <chapterId> is a
+// GLOBAL sequential id (shared across every novel), so incrementing it — what
+// the generic html-doc heuristic does — lands on some OTHER novel's chapter.
+// The site's own next-chapter control is a Vue <button> (data-v-*), not an
+// <a href>, so there is no link to read: the next path is computed in JS on
+// click.
 //
-// Override with a next-link that is guaranteed to stay inside THIS novel:
-// accept a candidate only if it shares the current novel's path prefix, and
-// otherwise increment the number in the LAST path segment only.
-readAloudDoc.getNextPageUrl = function() {
+// So drive the site's own navigation, the way the lacatruyen handler drives its
+// reveal: click the real "Chương sau" button, wait for Vue Router to update the
+// URL, and return that. Never fabricate a URL by arithmetic — a wrong guess
+// jumps to a different novel. If the click doesn't route to a same-novel
+// chapter (end of novel, paywall, login wall), return null so the player shows
+// the "switch chapter manually" notice instead of navigating somewhere wrong.
+readAloudDoc.getNextPageUrl = async function() {
+  var startUrl = location.href
   var here = location.pathname.replace(/\/+$/, "")
-  var parts = here.split("/")
-  var lastSeg = parts[parts.length - 1]
-  var novelPrefix = parts.slice(0, -1).join("/")   // path without the chapter id
+  var novelPrefix = here.split("/").slice(0, -1).join("/")   // path without the chapter id
 
-  // A candidate is valid only if it stays on this host AND keeps the same
-  // novel prefix (differing only in the trailing chapter segment).
+  // A URL is a valid "next" only if it stays on this host AND this novel,
+  // differing from the current page just in the trailing chapter segment.
   function sameNovel(href) {
     try {
       var u = new URL(href, location.href)
@@ -41,36 +46,41 @@ readAloudDoc.getNextPageUrl = function() {
     }
   }
 
-  // 1. The site's real next-chapter button/link — chapter-nav specific only.
-  var selectors = [
-    'a[rel="next"]',
-    "a.next-chap", "a.next_chapter", "a.next-chapter", "a.chapter-next",
-    'a[title*="Chương sau" i]', 'a[title*="Chương tiếp" i]',
-    'a[aria-label*="next" i]',
-  ]
-  for (var i = 0; i < selectors.length; i++) {
-    var el = document.querySelector(selectors[i])
-    if (el && el.href && sameNovel(el.href)) return el.href
+  // 1. A genuine <a> next-chapter link, in case the site ever renders one.
+  var anchorSelectors = ['a[rel="next"]', "a.next-chap", "a.next-chapter", "a.chapter-next"]
+  for (var i = 0; i < anchorSelectors.length; i++) {
+    var a = document.querySelector(anchorSelectors[i])
+    if (a && a.href && sameNovel(a.href)) return a.href
   }
 
-  // 2. Anchor whose visible text is a next-chapter label — same novel only.
-  var labelRe = /(chương\s*)?(tiếp|sau)\b|next\s*chapter|»|→/i
-  var anchors = document.querySelectorAll("a[href]")
-  for (var j = 0; j < anchors.length; j++) {
-    var a = anchors[j]
-    var txt = (a.textContent || "").trim()
-    if (txt && txt.length <= 30 && labelRe.test(txt) && sameNovel(a.href)) return a.href
+  // 2. The "Chương sau" control: a short-labelled clickable reading "next"
+  // (sau/tiếp/➡/»/→) but NOT "previous" (trước/⬅/«/←). Covers <button>, <a>,
+  // and role=button so it survives markup tweaks.
+  function findNextChapterButton() {
+    var nextRe = /(chương\s*)?(sau|tiếp)\b|\bnext\b|➡|»|→/i
+    var prevRe = /trước|\bprev\b|⬅|«|←/i
+    var cands = document.querySelectorAll('button, a, [role="button"], .nav-btn')
+    for (var k = 0; k < cands.length; k++) {
+      var el = cands[k]
+      var txt = (el.textContent || "").trim()
+      if (!txt || txt.length > 30) continue
+      if (prevRe.test(txt)) continue
+      if (nextRe.test(txt)) return el
+    }
+    return null
   }
 
-  // 3. Fallback: increment the number in the LAST path segment only. Confining
-  // this to the final segment (never the whole URL) keeps us inside this novel.
-  // Handles 123, chuong-123, chapter-123, c-123, 123.html, etc.
-  var m = lastSeg.match(/^(.*?)(\d+)(\D*)$/)
-  if (m) {
-    parts[parts.length - 1] = m[1] + (parseInt(m[2], 10) + 1) + m[3]
-    return location.protocol + "//" + location.host + parts.join("/") + location.search
-  }
+  var btn = findNextChapterButton()
+  if (!btn) return null
+  btn.click()
 
+  // Vue Router (history mode) rewrites location.href to the real next-chapter
+  // path. Poll until it changes to a same-novel URL, up to 10s.
+  var deadline = Date.now() + 10000
+  while (Date.now() < deadline) {
+    if (location.href !== startUrl && sameNovel(location.href)) return location.href
+    await new Promise(function(resolve) { setTimeout(resolve, 120) })
+  }
   return null
 }
 
