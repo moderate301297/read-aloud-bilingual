@@ -47,7 +47,7 @@
     else if (/(^|\.)lacatruyen\.[^.]+$/.test(location.hostname)) return ["js/content/lacatruyen.js"];
     else if (location.hostname.endsWith("metruyenchuvn.com")) return ["js/content/metruyenchuvn.js"];
     else if (location.hostname.endsWith("truyendich.ai")) return ["js/content/html-doc.js", "js/content/truyendich.js"];
-    else if (location.hostname.endsWith("dichtienghoa.net")) return ["js/content/html-doc.js", "js/content/dichtienghoa.js"];
+    else if (/(^|\.)dichtienghoa\.[^.]+$/.test(location.hostname)) return ["js/content/html-doc.js", "js/content/dichtienghoa.js"];
     else if (location.hostname == "chat.openai.com") return ["js/content/chatgpt.js"];
     else if (location.pathname.match(/readaloud\.html$/)
       || location.pathname.match(/\.pdf$/)
@@ -57,7 +57,51 @@
         && location.port === "1122"
         && location.protocol === "http:"
         && location.pathname === "/bookshelf/index.html") return  ["js/content/yd-app-web.js"];
+    // Fingerprint fallbacks. These VN novel sites rotate their domain to dodge
+    // bans, so the hostname matching above goes stale on a brand-new domain.
+    // Recognise each by an unmistakable DOM signature instead, so a domain switch
+    // never needs a code change. Only sites with a GENUINELY unique marker belong
+    // here — the generic ones (metruyenchuvn/truyendich/tiemtruyenchu) share the
+    // common WordPress-novel markup and would mis-detect each other and unrelated
+    // pages, so they stay on hostname matching only. These run solely when no
+    // known host matched, ordered strongest-signature first, and the markers are
+    // mutually exclusive so they never contend.
+    else if (isLacatruyenLike()) return ["js/content/lacatruyen.js"];
+    else if (isDichtienghoaLike()) return ["js/content/html-doc.js", "js/content/dichtienghoa.js"];
+    else if (isWebnovelVnLike()) return ["js/content/webnovel-vn.js"];
     else return ["js/content/html-doc.js"];
+  }
+
+  // lacatruyen's anti-scraping seeds invisible decoy paragraphs marked
+  // data-decoy="true" — a marker no other site uses — inside a Next.js app shell.
+  function isLacatruyenLike() {
+    return !!document.querySelector('p[data-decoy]')
+        && !!document.getElementById("__NEXT_DATA__");
+  }
+
+  // webnovel.vn renders the chapter into #chapter-c with a .reader__chapter
+  // heading; requiring both keeps lookalike themes from matching.
+  function isWebnovelVnLike() {
+    return !!document.querySelector('#chapter-c')
+        && !!document.querySelector('.reader__chapter');
+  }
+
+  // True only for a dichtienghoa-style word-by-word Hán–Việt chapter page: a
+  // chapter body whose visible text is dominated by single-word <i> tags. Both a
+  // high absolute count and a high density are required so a normal article that
+  // uses <i> for occasional emphasis can never be mistaken for it.
+  function isDichtienghoaLike() {
+    var body = document.querySelector(".chapter-body, .chapter-content");
+    if (!body) return false;
+    var text = (body.innerText || "").trim();
+    if (text.length < 100) return false;
+    var italics = body.querySelectorAll("i");
+    var wordItalics = 0;
+    for (var i = 0; i < italics.length; i++) {
+      var t = (italics[i].textContent || "").trim();
+      if (t.length >= 1 && t.length <= 12 && !/\s/.test(t)) wordItalics++;
+    }
+    return wordItalics >= 50 && wordItalics >= text.length / 12;
   }
 
   async function getCurrentIndex() {

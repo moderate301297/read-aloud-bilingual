@@ -1,7 +1,8 @@
 // Loaded after html-doc.js — inherits its getNextPageUrl (chapter IDs on
-// dichtienghoa.net are sequential, so the generic last-segment increment works).
+// dichtienghoa are sequential, so the generic last-segment increment works).
+// Matched by domain regardless of TLD (.net, .app, …) — the site rotates TLDs.
 //
-// dichtienghoa.net wraps EVERY word in its own <i> tag (word-by-word Hán–Việt
+// dichtienghoa wraps EVERY word in its own <i> tag (word-by-word Hán–Việt
 // lookup). The generic parser drops to its low threshold and treats each <i> as
 // a separate paragraph, so playback shatters into one-word "lines". This handler
 // reads the whole .chapter-body via innerText — which concatenates the <i> words
