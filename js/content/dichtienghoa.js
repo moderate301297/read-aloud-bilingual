@@ -53,9 +53,25 @@ readAloudDoc.getNextPageUrl = async function() {
     if (a && a.href && sameNovel(a.href)) return a.href
   }
 
+  // The effective href of a clickable: its own href, or the nearest ancestor
+  // anchor's (an icon/arrow <span> inside a <router-link> has no href itself).
+  // Returns "" for a true hrefless control (the Vue next <button>).
+  function hrefOf(el) {
+    var a = (el.getAttribute && el.getAttribute("href") != null) ? el : (el.closest ? el.closest("a[href]") : null)
+    return a && a.href ? a.href : ""
+  }
+
   // 2. The "Chương sau" control: a short-labelled clickable reading "next"
   // (sau/tiếp/➡/»/→) but NOT "previous" (trước/⬅/«/←). Covers <button>, <a>,
   // and role=button so it survives markup tweaks.
+  //
+  // CRITICAL: clicking is irreversible — a wrong click navigates the tab before
+  // we can validate. The site's menu/promo links (e.g. "Hướng dẫn những truyện
+  // »") are anchors matching the arrow glyph but pointing OFF this novel. So any
+  // candidate that carries an href MUST already point to a same-novel chapter;
+  // otherwise it is site chrome, never the next-chapter control (which is a
+  // hrefless Vue <button> computing its path on click). This guard — not the
+  // post-click sameNovel poll — is what stops the jump to a wrong page.
   function findNextChapterButton() {
     var nextRe = /(chương\s*)?(sau|tiếp)\b|\bnext\b|➡|»|→/i
     var prevRe = /trước|\bprev\b|⬅|«|←/i
@@ -65,17 +81,27 @@ readAloudDoc.getNextPageUrl = async function() {
       var txt = (el.textContent || "").trim()
       if (!txt || txt.length > 30) continue
       if (prevRe.test(txt)) continue
-      if (nextRe.test(txt)) return el
+      if (!nextRe.test(txt)) continue
+      var href = hrefOf(el)
+      if (href && !sameNovel(href)) continue   // off-novel link → site chrome, skip
+      return el
     }
     return null
   }
 
   var btn = findNextChapterButton()
   if (!btn) return null
-  btn.click()
 
-  // Vue Router (history mode) rewrites location.href to the real next-chapter
-  // path. Poll until it changes to a same-novel URL, up to 10s.
+  // If it resolves to a real same-novel chapter link, use it directly — no
+  // click, nothing to undo.
+  var btnHref = hrefOf(btn)
+  if (btnHref && sameNovel(btnHref)) return btnHref
+
+  // Otherwise it is the hrefless Vue <button>: clicking routes in-app. Poll
+  // until location.href becomes a same-novel URL, up to 10s. If it routes
+  // anywhere else (end of novel, paywall), return null and leave navigation to
+  // the player's manual-switch notice.
+  btn.click()
   var deadline = Date.now() + 10000
   while (Date.now() < deadline) {
     if (location.href !== startUrl && sameNovel(location.href)) return location.href
